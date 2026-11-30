@@ -1,0 +1,188 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * Design tokens (single source of truth for the visual theme).
+ */
+:root {
+  /* Design tokens — Sightline dashboard style (light canvas, white cards, blue accent). */
+  --background: #f5f6f8;
+  --foreground: #0b0d12;
+  --card: #ffffff;
+  --card-foreground: #0b0d12;
+  --popover: #ffffff;
+  --popover-foreground: #0b0d12;
+  --muted: #f2f4f7;
+  --muted-foreground: #667085;
+  --border: #e7e9ee;
+  --input: #e4e7ec;
+  --ring: #3e5bf6;
+  --primary: #3e5bf6;
+  --primary-foreground: #ffffff;
+  --primary-soft: #eef1fe;
+  --primary-soft-foreground: #3048d6;
+  --accent: #3e5bf6;
+  --accent-foreground: #ffffff;
+  --secondary: #f2f4f7;
+  --secondary-foreground: #344054;
+  --success: #12b76a;
+  --success-soft: #e8f8f0;
+  --danger: #f04438;
+  --danger-soft: #feeceb;
+  --warning: #f59e0b;
+  --warning-soft: #fef4e2;
+  --info: #3e5bf6;
+  --sidebar: #f8f9fb;
+  --sidebar-foreground: #344054;
+  --sidebar-muted: #8a93a6;
+  --chart-1: #3e5bf6;
+  --chart-2: #22c3a6;
+  --chart-3: #f5a524;
+  --chart-4: #ef5da8;
+  --chart-5: #8b5cf6;
+  --chart-6: #12b76a;
+  --chart-7: #f04438;
+  --chart-8: #98a2b3;
+  --radius: 0.875rem;
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.dark {
+  --background: #0b0d12;
+  --foreground: #eceef3;
+  --card: #12151c;
+  --card-foreground: #eceef3;
+  --popover: #161a22;
+  --popover-foreground: #eceef3;
+  --muted: #1a1e27;
+  --muted-foreground: #98a2b3;
+  --border: #232834;
+  --input: #2b313e;
+  --ring: #6b82ff;
+  --primary: #5b74ff;
+  --primary-foreground: #ffffff;
+  --primary-soft: #1b2347;
+  --primary-soft-foreground: #9fb0ff;
+  --accent: #5b74ff;
+  --accent-foreground: #ffffff;
+  --secondary: #1a1e27;
+  --secondary-foreground: #d0d5dd;
+  --success: #32d583;
+  --success-soft: #0f2a1e;
+  --danger: #f97066;
+  --danger-soft: #2f1513;
+  --warning: #fdb022;
+  --warning-soft: #2e2210;
+  --info: #6b82ff;
+  --sidebar: #0e1117;
+  --sidebar-foreground: #d0d5dd;
+  --sidebar-muted: #667085;
+  --chart-1: #6b82ff;
+  --chart-2: #2ed3b7;
+  --chart-3: #fdb022;
+  --chart-4: #f670c7;
+  --chart-5: #a48afb;
+  --chart-6: #32d583;
+  --chart-7: #f97066;
+  --chart-8: #667085;
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* Commercial product line (مجتمع تجاری): same system, violet accent so the two sections are
+ * recognisable at a glance. Applied via data-kind="commercial" on <html> and the app shell. */
+[data-kind="commercial"] {
+  --ring: #6f4ef2;
+  --primary: #6f4ef2;
+  --primary-soft: #f1edfe;
+  --primary-soft-foreground: #5a37d6;
+  --accent: #6f4ef2;
+  --info: #6f4ef2;
+  --chart-1: #6f4ef2;
+  --chart-5: #3e5bf6;
+}
+.dark [data-kind="commercial"], .dark[data-kind="commercial"] {
+  --ring: #a08cff;
+  --primary: #8f74ff;
+  --primary-soft: #241c47;
+  --primary-soft-foreground: #c3b5ff;
+  --accent: #8f74ff;
+  --info: #a08cff;
+  --chart-1: #a08cff;
+  --chart-5: #6b82ff;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-soft-foreground: var(--primary-soft-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-muted: var(--sidebar-muted);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+  --font-sans: var(--font-vazir), ui-sans-serif, system-ui, sans-serif;
+  --radius-sm: calc(var(--radius) - 6px);
+  --radius-md: calc(var(--radius) - 4px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --shadow-card: var(--shadow-card);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground antialiased text-[14px];
+    font-feature-settings: "ss01";
+  }
+  input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
+  /* Latin-only fields (mobile, codes) render LTR inside RTL layout */
+  .ltr { direction: ltr; unicode-bidi: plaintext; text-align: right; }
+  .tabular { font-variant-numeric: tabular-nums; }
+}
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff !important; color: #000 !important; }
+  .print-area { box-shadow: none !important; border: 0 !important; }
+  @page { size: A4; margin: 12mm; }
+}
+
+@layer components {
+  .kbd { @apply inline-flex h-5 items-center rounded-md border border-border bg-card px-1.5 text-[11px] text-muted-foreground; font-family: ui-sans-serif, system-ui; }
+  .eyebrow { @apply text-[13px] text-muted-foreground; }
+}

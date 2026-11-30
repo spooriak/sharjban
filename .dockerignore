@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+storage
+test-results
+src/generated
+.env
+.env.*
+!.env.example
+references
+wordpress-bridge
+docs
+*.tsbuildinfo
+backups

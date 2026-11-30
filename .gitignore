@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+src/generated/
+/storage/
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+coverage/
+test-results/
+/tmp/
+test-results/
+backups/*
+!backups/.gitkeep

@@ -1,0 +1,10 @@
+# /etc/systemd/system/building-finance-jobs.service
+[Unit]
+Description=Building Finance daily jobs (recurring charges, subscription sync, cleanup)
+
+[Service]
+Type=oneshot
+User=bfapp
+WorkingDirectory=/srv/building-finance
+EnvironmentFile=/srv/building-finance/.env
+ExecStart=/usr/bin/npm run jobs:run

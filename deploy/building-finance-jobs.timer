@@ -1,0 +1,10 @@
+# /etc/systemd/system/building-finance-jobs.timer
+[Unit]
+Description=Daily jobs for Building Finance
+
+[Timer]
+OnCalendar=*-*-* 02:10:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

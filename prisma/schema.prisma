@@ -1,0 +1,1109 @@
+// Building Financial Management — database schema
+// Money is stored as BIGINT in Rial (integer). Never use floats for money.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Identity & access ─────────────────────────────
+
+model User {
+  id           String    @id @default(cuid())
+  name         String
+  email        String?   @unique
+  mobile       String?   @unique
+  passwordHash String?
+  wpUserId     BigInt?   @unique @map("wp_user_id")
+  isPlatformAdmin Boolean @default(false) @map("is_platform_admin")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  sessions         Session[]
+  ownedWorkspaces  Workspace[]        @relation("WorkspaceOwner")
+  workspaceMembers WorkspaceMember[]
+  buildingMembers  BuildingMember[]
+  notifications    Notification[]
+  ssoTokens        SsoToken[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String   @map("user_id")
+  tokenHash  String   @unique @map("token_hash")
+  expiresAt  DateTime @map("expires_at")
+  userAgent  String?  @map("user_agent")
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+/// Single-use, short-lived SSO login tokens issued to WordPress (server-to-server).
+model SsoToken {
+  id         String    @id @default(cuid())
+  tokenHash  String    @unique @map("token_hash")
+  userId     String    @map("user_id")
+  expiresAt  DateTime  @map("expires_at")
+  consumedAt DateTime? @map("consumed_at")
+  redirectTo String?   @map("redirect_to")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+  @@map("sso_tokens")
+}
+
+model Workspace {
+  id        String   @id @default(cuid())
+  name      String
+  ownerId   String   @map("owner_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  owner        User              @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  members      WorkspaceMember[]
+  buildings    Building[]
+  subscription Subscription?
+  tickets      Ticket[]
+
+  @@index([ownerId])
+  @@map("workspaces")
+}
+
+enum WorkspaceRole {
+  OWNER
+  MANAGER
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String        @map("workspace_id")
+  userId      String        @map("user_id")
+  role        WorkspaceRole @default(MANAGER)
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@map("workspace_members")
+}
+
+// ───────────────────────────── Subscriptions (WordPress) ─────────────────────────────
+// Application subscription payments are handled by WordPress and are completely separate
+// from building maintenance finances below.
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIAL
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+}
+
+enum SubscriptionPaymentStatus {
+  PAID
+  PENDING
+  FAILED
+  REFUNDED
+  NONE
+}
+
+model Subscription {
+  id               String                    @id @default(cuid())
+  workspaceId      String                    @unique @map("workspace_id")
+  wpSubscriptionId String?                   @unique @map("wp_subscription_id")
+  wpUserId         BigInt?                   @map("wp_user_id")
+  planId           String                    @map("plan_id")
+  planCode         String                    @default("basic") @map("plan_code")
+  /// Number of units purchased (WordPress pricing is per unit). null = unlimited.
+  unitLimit        Int?                      @map("unit_limit")
+  /// Building name entered at purchase time on WordPress.
+  buildingName     String?                   @map("building_name")
+  /// Product line that was purchased (commercial plans provision commercial complexes).
+  buildingKind     BuildingKind              @default(RESIDENTIAL) @map("building_kind")
+  status           SubscriptionStatus
+  paymentStatus    SubscriptionPaymentStatus @default(NONE) @map("payment_status")
+  startsAt         DateTime                  @map("starts_at")
+  expiresAt        DateTime?                 @map("expires_at")
+  lastEventAt      DateTime?                 @map("last_event_at")
+  lastSyncedAt     DateTime?                 @map("last_synced_at")
+  createdAt        DateTime                  @default(now()) @map("created_at")
+  updatedAt        DateTime                  @updatedAt @map("updated_at")
+
+  workspace Workspace           @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  events    SubscriptionEvent[]
+
+  @@index([wpUserId])
+  @@map("subscriptions")
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+model SubscriptionEvent {
+  id             String             @id @default(cuid())
+  eventId        String             @unique @map("event_id")
+  type           String
+  subscriptionId String?            @map("subscription_id")
+  wpUserId       BigInt?            @map("wp_user_id")
+  occurredAt     DateTime           @map("occurred_at")
+  payload        Json
+  status         WebhookEventStatus @default(RECEIVED)
+  error          String?
+  receivedAt     DateTime           @default(now()) @map("received_at")
+  processedAt    DateTime?          @map("processed_at")
+
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([subscriptionId])
+  @@index([receivedAt])
+  @@map("subscription_events")
+}
+
+// ───────────────────────────── Buildings ─────────────────────────────
+
+enum CurrencyUnit {
+  RIAL
+  TOMAN
+}
+
+/// Product line: residential complexes (apartments) or commercial complexes (shops / offices).
+/// Both share the same financial engine; terminology, defaults and modules differ.
+enum BuildingKind {
+  RESIDENTIAL
+  COMMERCIAL
+}
+
+model Building {
+  id           String       @id @default(cuid())
+  workspaceId  String       @map("workspace_id")
+  name         String
+  kind         BuildingKind @default(RESIDENTIAL)
+  address      String?
+  currencyUnit CurrencyUnit @default(RIAL) @map("currency_unit")
+  /// Shares are rounded to this step (in Rial). 1 = no rounding.
+  roundingStep BigInt       @default(1) @map("rounding_step")
+  /// Weight of area (percent) in AREA_AND_PERSONS division; persons get the rest.
+  areaWeightPercent Int     @default(50) @map("area_weight_percent")
+  /// Financial start date; opening balances are dated on this day.
+  startDate    DateTime     @map("start_date") @db.Date
+  /// Records dated on/before this date cannot be created, edited or voided.
+  lockedUntil  DateTime?    @map("locked_until") @db.Date
+  penaltyEnabled     Boolean @default(false) @map("penalty_enabled")
+  penaltyGraceDays   Int     @default(10) @map("penalty_grace_days")
+  /// Penalty rate in basis points (1/100 percent) per started 30-day period after grace.
+  penaltyRateBps     Int     @default(200) @map("penalty_rate_bps")
+  /// As-of date of the last posted penalty run (prevents double counting).
+  lastPenaltyAsOf    DateTime? @map("last_penalty_as_of") @db.Date
+  residentsCanViewExpenses Boolean @default(true) @map("residents_can_view_expenses")
+  isArchived   Boolean      @default(false) @map("is_archived")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @updatedAt @map("updated_at")
+
+  workspace       Workspace         @relation(fields: [workspaceId], references: [id])
+  members         BuildingMember[]
+  invitations     Invitation[]
+  blocks          Block[]
+  units           Unit[]
+  funds           Fund[]
+  categories      Category[]
+  chargeRules     ChargeRule[]
+  chargeBatches   ChargeBatch[]
+  chargeItems     ChargeItem[]
+  payments        Payment[]
+  expenses        Expense[]
+  incomes         Income[]
+  transfers       FundTransfer[]
+  unitPayouts     UnitPayout[]
+  adjustments     UnitAdjustment[]
+  openingBalances OpeningBalance[]
+  ledgerEntries   LedgerEntry[]
+  attachments     Attachment[]
+  documents       BuildingDocument[]
+  announcements   Announcement[]
+  polls           Poll[]
+  reminders       Reminder[]
+  contacts        Contact[]
+  notifications   Notification[]
+  auditLogs       AuditLog[]
+  commonAreas     CommonArea[]
+  reservations    Reservation[]
+
+  @@index([workspaceId])
+  @@map("buildings")
+}
+
+enum BuildingRole {
+  ADMIN
+  ACCOUNTANT
+  BOARD_MEMBER
+  OWNER
+  TENANT
+  RESIDENT
+}
+
+model BuildingMember {
+  id         String       @id @default(cuid())
+  buildingId String       @map("building_id")
+  userId     String       @map("user_id")
+  role       BuildingRole
+  /// For OWNER/TENANT/RESIDENT: the unit the member belongs to.
+  unitId     String?      @map("unit_id")
+  isActive   Boolean      @default(true) @map("is_active")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  unit     Unit?    @relation(fields: [unitId], references: [id], onDelete: SetNull)
+
+  @@unique([buildingId, userId, role, unitId])
+  @@index([userId])
+  @@index([buildingId, role])
+  @@map("building_members")
+}
+
+model Invitation {
+  id          String       @id @default(cuid())
+  buildingId  String       @map("building_id")
+  tokenHash   String       @unique @map("token_hash")
+  name        String
+  mobile      String?
+  email       String?
+  role        BuildingRole
+  unitId      String?      @map("unit_id")
+  contactId   String?      @map("contact_id")
+  expiresAt   DateTime     @map("expires_at")
+  acceptedAt  DateTime?    @map("accepted_at")
+  revokedAt   DateTime?    @map("revoked_at")
+  createdById String       @map("created_by_id")
+  createdAt   DateTime     @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId])
+  @@map("invitations")
+}
+
+model Block {
+  id         String   @id @default(cuid())
+  buildingId String   @map("building_id")
+  number     Int
+  title      String?
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  units    Unit[]
+
+  @@unique([buildingId, number])
+  @@map("blocks")
+}
+
+model Unit {
+  id             String   @id @default(cuid())
+  buildingId     String   @map("building_id")
+  blockId        String?  @map("block_id")
+  number         String
+  title          String?
+  floor          Int?
+  /// Area in square meters, 2 decimals.
+  area           Decimal  @default(0) @db.Decimal(10, 2)
+  residentsCount Int      @default(0) @map("residents_count")
+  parkingInfo    String?  @map("parking_info")
+  /// Commercial units: shop/brand name on the sign and line of business (صنف).
+  businessName   String?  @map("business_name")
+  activity       String?
+  /// Unit default (fixed) charge in Rial.
+  fixedCharge    BigInt   @default(0) @map("fixed_charge")
+  description    String?
+  sortOrder      Int      @default(0) @map("sort_order")
+  isArchived     Boolean  @default(false) @map("is_archived")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  building       Building         @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  block          Block?           @relation(fields: [blockId], references: [id], onDelete: SetNull)
+  contacts       UnitContact[]
+  occupancies    UnitOccupancy[]
+  vehicles       Vehicle[]
+  members        BuildingMember[]
+  chargeItems    ChargeItem[]
+  payments       Payment[]
+  payouts        UnitPayout[]
+  adjustments    UnitAdjustment[]
+  openingBalance OpeningBalance[]
+  ledgerEntries  LedgerEntry[]
+  reservations   Reservation[]
+
+  @@unique([buildingId, number])
+  @@index([buildingId, blockId])
+  @@map("units")
+}
+
+enum ContactRelation {
+  OWNER
+  TENANT
+  OWNER_RESIDENT
+}
+
+model UnitContact {
+  id         String          @id @default(cuid())
+  unitId     String          @map("unit_id")
+  name       String
+  mobile     String
+  relation   ContactRelation
+  smsEnabled Boolean         @default(true) @map("sms_enabled")
+  userId     String?         @map("user_id")
+  createdAt  DateTime        @default(now()) @map("created_at")
+  updatedAt  DateTime        @updatedAt @map("updated_at")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@map("unit_contacts")
+}
+
+model UnitOccupancy {
+  id          String    @id @default(cuid())
+  unitId      String    @map("unit_id")
+  entryDate   DateTime  @map("entry_date") @db.Date
+  exitDate    DateTime? @map("exit_date") @db.Date
+  description String
+  reminderId  String?   @map("reminder_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@map("unit_occupancies")
+}
+
+enum VehicleType {
+  CAR
+  MOTORCYCLE
+}
+
+model Vehicle {
+  id          String      @id @default(cuid())
+  unitId      String      @map("unit_id")
+  type        VehicleType
+  /// Normalized plate string, e.g. "12ب345-67" for cars or "123-45678" for motorcycles.
+  plate       String
+  ownerName   String      @map("owner_name")
+  description String?
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  unit Unit @relation(fields: [unitId], references: [id], onDelete: Cascade)
+
+  @@index([unitId])
+  @@map("vehicles")
+}
+
+// ───────────────────────────── Finance: master data ─────────────────────────────
+
+enum FundType {
+  CASH
+  BANK
+}
+
+model Fund {
+  id            String   @id @default(cuid())
+  buildingId    String   @map("building_id")
+  name          String
+  type          FundType @default(CASH)
+  bankName      String?  @map("bank_name")
+  accountNumber String?  @map("account_number")
+  isDefault     Boolean  @default(false) @map("is_default")
+  isArchived    Boolean  @default(false) @map("is_archived")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  building      Building         @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  payments      Payment[]
+  expenses      Expense[]
+  incomes       Income[]
+  transfersOut  FundTransfer[]   @relation("TransferFrom")
+  transfersIn   FundTransfer[]   @relation("TransferTo")
+  payouts       UnitPayout[]
+  openings      OpeningBalance[]
+  ledgerEntries LedgerEntry[]
+
+  @@unique([buildingId, name])
+  @@map("funds")
+}
+
+enum CategoryKind {
+  EXPENSE
+  INCOME
+}
+
+/// Expense categories double as "debt types" for charges (screens 10, 17).
+model Category {
+  id         String       @id @default(cuid())
+  buildingId String       @map("building_id")
+  kind       CategoryKind
+  name       String
+  /// System categories (periodic charge, late penalty) cannot be deleted.
+  systemKey  String?      @map("system_key")
+  isArchived Boolean      @default(false) @map("is_archived")
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  building      Building      @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  expenses      Expense[]
+  incomes       Income[]
+  chargeBatches ChargeBatch[]
+  chargeRules   ChargeRule[]
+
+  @@unique([buildingId, kind, name])
+  @@unique([buildingId, systemKey])
+  @@map("categories")
+}
+
+// ───────────────────────────── Finance: documents ─────────────────────────────
+
+enum DivisionMethod {
+  EQUAL
+  EQUAL_OCCUPIED
+  BY_AREA
+  BY_PERSONS
+  AREA_AND_PERSONS
+  UNIT_DEFAULT
+  FIXED_PER_UNIT
+  MANUAL
+}
+
+enum PayerType {
+  RESIDENT
+  OWNER
+}
+
+enum DocStatus {
+  ACTIVE
+  VOIDED
+}
+
+model ChargeRule {
+  id           String         @id @default(cuid())
+  buildingId   String         @map("building_id")
+  name         String
+  categoryId   String         @map("category_id")
+  method       DivisionMethod
+  /// Total amount (EQUAL/BY_* methods) or per-unit amount (FIXED_PER_UNIT). Ignored for UNIT_DEFAULT.
+  amount       BigInt         @default(0)
+  payer        PayerType      @default(RESIDENT)
+  /// null = all active units
+  unitIds      String[]       @map("unit_ids")
+  dayOfMonth   Int            @default(1) @map("day_of_month")
+  /// Jalali period keys "YYYY-MM"
+  startPeriod  String         @map("start_period")
+  endPeriod    String?        @map("end_period")
+  isActive     Boolean        @default(true) @map("is_active")
+  createdAt    DateTime       @default(now()) @map("created_at")
+  updatedAt    DateTime       @updatedAt @map("updated_at")
+
+  building Building      @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  category Category      @relation(fields: [categoryId], references: [id])
+  batches  ChargeBatch[]
+
+  @@index([buildingId])
+  @@map("charge_rules")
+}
+
+/// A group debt (بدهی گروهی). Items hold per-unit shares.
+model ChargeBatch {
+  id              String         @id @default(cuid())
+  buildingId      String         @map("building_id")
+  categoryId      String         @map("category_id")
+  method          DivisionMethod
+  payer           PayerType      @default(RESIDENT)
+  date            DateTime       @db.Date
+  /// Input amount used for calculation (total or per-unit); total of items is authoritative.
+  inputAmount     BigInt         @default(0) @map("input_amount")
+  totalAmount     BigInt         @map("total_amount")
+  description     String?
+  status          DocStatus      @default(ACTIVE)
+  version         Int            @default(1)
+  ruleId          String?        @map("rule_id")
+  periodKey       String?        @map("period_key")
+  sourceExpenseId String?        @unique @map("source_expense_id")
+  isPenalty       Boolean        @default(false) @map("is_penalty")
+  createdById     String         @map("created_by_id")
+  voidedAt        DateTime?      @map("voided_at")
+  voidedById      String?        @map("voided_by_id")
+  voidReason      String?        @map("void_reason")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  building      Building     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  category      Category     @relation(fields: [categoryId], references: [id])
+  rule          ChargeRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  sourceExpense Expense?     @relation(fields: [sourceExpenseId], references: [id])
+  items         ChargeItem[]
+
+  @@unique([ruleId, periodKey])
+  @@index([buildingId, date])
+  @@index([buildingId, status])
+  @@map("charge_batches")
+}
+
+model ChargeItem {
+  id         String    @id @default(cuid())
+  buildingId String    @map("building_id")
+  batchId    String    @map("batch_id")
+  unitId     String    @map("unit_id")
+  amount     BigInt
+  status     DocStatus @default(ACTIVE)
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  building Building    @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  batch    ChargeBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  unit     Unit        @relation(fields: [unitId], references: [id])
+  payments Payment[]
+
+  @@index([buildingId, unitId])
+  @@index([batchId])
+  @@map("charge_items")
+}
+
+enum PaymentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  VOIDED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  CHEQUE
+  ONLINE
+  OTHER
+}
+
+model Payment {
+  id                 String        @id @default(cuid())
+  buildingId         String        @map("building_id")
+  unitId             String        @map("unit_id")
+  fundId             String?       @map("fund_id")
+  amount             BigInt
+  date               DateTime      @db.Date
+  method             PaymentMethod @default(TRANSFER)
+  payer              PayerType     @default(RESIDENT)
+  referenceCode      String?       @map("reference_code")
+  description        String?
+  /// Optional: charge item this payment primarily settles (applied first in allocation).
+  targetChargeItemId String?       @map("target_charge_item_id")
+  status             PaymentStatus @default(APPROVED)
+  version            Int           @default(1)
+  receiptNumber      Int?          @map("receipt_number")
+  submittedById      String        @map("submitted_by_id")
+  reviewedById       String?       @map("reviewed_by_id")
+  reviewedAt         DateTime?     @map("reviewed_at")
+  rejectReason       String?       @map("reject_reason")
+  voidedAt           DateTime?     @map("voided_at")
+  voidReason         String?       @map("void_reason")
+  createdAt          DateTime      @default(now()) @map("created_at")
+  updatedAt          DateTime      @updatedAt @map("updated_at")
+
+  building         Building    @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit             Unit        @relation(fields: [unitId], references: [id])
+  fund             Fund?       @relation(fields: [fundId], references: [id])
+  targetChargeItem ChargeItem? @relation(fields: [targetChargeItemId], references: [id], onDelete: SetNull)
+
+  @@unique([buildingId, receiptNumber])
+  @@index([buildingId, date])
+  @@index([buildingId, unitId])
+  @@index([buildingId, status])
+  @@map("payments")
+}
+
+model Expense {
+  id          String    @id @default(cuid())
+  buildingId  String    @map("building_id")
+  categoryId  String    @map("category_id")
+  fundId      String    @map("fund_id")
+  amount      BigInt
+  date        DateTime  @db.Date
+  description String?
+  status      DocStatus @default(ACTIVE)
+  version     Int       @default(1)
+  createdById String    @map("created_by_id")
+  voidedAt    DateTime? @map("voided_at")
+  voidReason  String?   @map("void_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  building     Building     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  category     Category     @relation(fields: [categoryId], references: [id])
+  fund         Fund         @relation(fields: [fundId], references: [id])
+  chargeBatch  ChargeBatch?
+
+  @@index([buildingId, date])
+  @@index([buildingId, categoryId])
+  @@map("expenses")
+}
+
+model Income {
+  id          String    @id @default(cuid())
+  buildingId  String    @map("building_id")
+  categoryId  String    @map("category_id")
+  fundId      String    @map("fund_id")
+  amount      BigInt
+  date        DateTime  @db.Date
+  description String?
+  status      DocStatus @default(ACTIVE)
+  version     Int       @default(1)
+  createdById String    @map("created_by_id")
+  voidedAt    DateTime? @map("voided_at")
+  voidReason  String?   @map("void_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id])
+  fund     Fund     @relation(fields: [fundId], references: [id])
+
+  @@index([buildingId, date])
+  @@map("incomes")
+}
+
+model FundTransfer {
+  id          String    @id @default(cuid())
+  buildingId  String    @map("building_id")
+  fromFundId  String    @map("from_fund_id")
+  toFundId    String    @map("to_fund_id")
+  amount      BigInt
+  date        DateTime  @db.Date
+  description String?
+  status      DocStatus @default(ACTIVE)
+  createdById String    @map("created_by_id")
+  voidedAt    DateTime? @map("voided_at")
+  voidReason  String?   @map("void_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  fromFund Fund     @relation("TransferFrom", fields: [fromFundId], references: [id])
+  toFund   Fund     @relation("TransferTo", fields: [toFundId], references: [id])
+
+  @@index([buildingId, date])
+  @@map("fund_transfers")
+}
+
+/// Money paid from a fund to a unit (e.g. refund of a prepayment) — پرداختی به واحد
+model UnitPayout {
+  id          String    @id @default(cuid())
+  buildingId  String    @map("building_id")
+  unitId      String    @map("unit_id")
+  fundId      String    @map("fund_id")
+  amount      BigInt
+  date        DateTime  @db.Date
+  payer       PayerType @default(RESIDENT)
+  description String?
+  status      DocStatus @default(ACTIVE)
+  createdById String    @map("created_by_id")
+  voidedAt    DateTime? @map("voided_at")
+  voidReason  String?   @map("void_reason")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit     Unit     @relation(fields: [unitId], references: [id])
+  fund     Fund     @relation(fields: [fundId], references: [id])
+
+  @@index([buildingId, unitId])
+  @@map("unit_payouts")
+}
+
+enum AdjustmentDirection {
+  DEBIT
+  CREDIT
+}
+
+/// Manual correction / discount on a unit account (e.g. good-payer discount).
+model UnitAdjustment {
+  id          String              @id @default(cuid())
+  buildingId  String              @map("building_id")
+  unitId      String              @map("unit_id")
+  direction   AdjustmentDirection
+  amount      BigInt
+  date        DateTime            @db.Date
+  payer       PayerType           @default(RESIDENT)
+  reason      String
+  status      DocStatus           @default(ACTIVE)
+  createdById String              @map("created_by_id")
+  voidedAt    DateTime?           @map("voided_at")
+  voidReason  String?             @map("void_reason")
+  createdAt   DateTime            @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit     Unit     @relation(fields: [unitId], references: [id])
+
+  @@index([buildingId, unitId])
+  @@map("unit_adjustments")
+}
+
+/// Opening balances (مقادیر اولیه) of a unit or a fund. One active record per account.
+model OpeningBalance {
+  id          String              @id @default(cuid())
+  buildingId  String              @map("building_id")
+  unitId      String?             @map("unit_id")
+  fundId      String?             @map("fund_id")
+  direction   AdjustmentDirection
+  amount      BigInt
+  payer       PayerType           @default(RESIDENT)
+  status      DocStatus           @default(ACTIVE)
+  version     Int                 @default(1)
+  createdById String              @map("created_by_id")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit     Unit?    @relation(fields: [unitId], references: [id])
+  fund     Fund?    @relation(fields: [fundId], references: [id])
+
+  @@index([buildingId, unitId])
+  @@index([buildingId, fundId])
+  @@map("opening_balances")
+}
+
+// ───────────────────────────── Finance: ledger ─────────────────────────────
+
+enum LedgerAccount {
+  UNIT
+  FUND
+}
+
+enum LedgerSource {
+  OPENING
+  CHARGE
+  PAYMENT
+  EXPENSE
+  INCOME
+  TRANSFER
+  PAYOUT
+  ADJUSTMENT
+}
+
+/// Append-only journal (financial_transactions). Rows are never updated or deleted
+/// (enforced by a database trigger). Corrections are posted as reversal rows.
+/// Sign convention: UNIT amount > 0 => unit owes more (debit), < 0 => credit.
+///                  FUND amount > 0 => money in, < 0 => money out.
+model LedgerEntry {
+  id           String        @id @default(cuid())
+  buildingId   String        @map("building_id")
+  account      LedgerAccount
+  unitId       String?       @map("unit_id")
+  fundId       String?       @map("fund_id")
+  payer        PayerType?
+  amount       BigInt
+  /// Value date of the transaction (reversals keep the original value date).
+  date         DateTime      @db.Date
+  sourceType   LedgerSource  @map("source_type")
+  sourceId     String        @map("source_id")
+  /// For charge entries: the charge item.
+  chargeItemId String?       @map("charge_item_id")
+  description  String
+  reversalOfId String?       @unique @map("reversal_of_id")
+  createdById  String        @map("created_by_id")
+  createdAt    DateTime      @default(now()) @map("created_at")
+
+  building   Building     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  unit       Unit?        @relation(fields: [unitId], references: [id])
+  fund       Fund?        @relation(fields: [fundId], references: [id])
+  reversalOf LedgerEntry? @relation("Reversal", fields: [reversalOfId], references: [id])
+  reversedBy LedgerEntry? @relation("Reversal")
+
+  @@index([buildingId, account, unitId, date])
+  @@index([buildingId, account, fundId, date])
+  @@index([sourceType, sourceId])
+  @@map("ledger_entries")
+}
+
+// ───────────────────────────── Files & documents ─────────────────────────────
+
+model Attachment {
+  id           String   @id @default(cuid())
+  buildingId   String   @map("building_id")
+  /// e.g. "expense", "payment", "charge", "document", "income"
+  entityType   String   @map("entity_type")
+  entityId     String   @map("entity_id")
+  originalName String   @map("original_name")
+  storageKey   String   @unique @map("storage_key")
+  mimeType     String   @map("mime_type")
+  size         Int
+  sha256       String
+  uploadedById String   @map("uploaded_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId, entityType, entityId])
+  @@map("attachments")
+}
+
+model BuildingDocument {
+  id           String   @id @default(cuid())
+  buildingId   String   @map("building_id")
+  title        String
+  description  String?
+  attachmentId String   @unique @map("attachment_id")
+  createdById  String   @map("created_by_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId])
+  @@map("building_documents")
+}
+
+// ───────────────────────────── Communication ─────────────────────────────
+
+model Announcement {
+  id          String   @id @default(cuid())
+  buildingId  String   @map("building_id")
+  title       String
+  body        String
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId, sortOrder])
+  @@map("announcements")
+}
+
+model Poll {
+  id          String    @id @default(cuid())
+  buildingId  String    @map("building_id")
+  question    String
+  closesAt    DateTime? @map("closes_at")
+  createdById String    @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  building Building     @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  options  PollOption[]
+  votes    PollVote[]
+
+  @@index([buildingId])
+  @@map("polls")
+}
+
+model PollOption {
+  id     String     @id @default(cuid())
+  pollId String     @map("poll_id")
+  text   String
+  order  Int        @default(0)
+
+  poll  Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes PollVote[]
+
+  @@map("poll_options")
+}
+
+model PollVote {
+  id        String   @id @default(cuid())
+  pollId    String   @map("poll_id")
+  optionId  String   @map("option_id")
+  userId    String   @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  poll   Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, userId])
+  @@map("poll_votes")
+}
+
+model Notification {
+  id         String    @id @default(cuid())
+  userId     String    @map("user_id")
+  buildingId String?   @map("building_id")
+  type       String
+  title      String
+  body       String
+  link       String?
+  readAt     DateTime? @map("read_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  building Building? @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+  @@map("notifications")
+}
+
+model Reminder {
+  id          String   @id @default(cuid())
+  buildingId  String   @map("building_id")
+  title       String
+  date        DateTime @db.Date
+  description String?
+  isDone      Boolean  @default(false) @map("is_done")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId, date])
+  @@map("reminders")
+}
+
+model Contact {
+  id          String   @id @default(cuid())
+  buildingId  String   @map("building_id")
+  name        String
+  phone       String
+  category    String?
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId])
+  @@map("contacts")
+}
+
+enum TicketStatus {
+  OPEN
+  ANSWERED
+  CLOSED
+}
+
+model Ticket {
+  id          String       @id @default(cuid())
+  number      Int          @default(autoincrement())
+  workspaceId String       @map("workspace_id")
+  buildingId  String?      @map("building_id")
+  createdById String       @map("created_by_id")
+  body        String
+  smsReply    Boolean      @default(false) @map("sms_reply")
+  status      TicketStatus @default(OPEN)
+  createdAt   DateTime     @default(now()) @map("created_at")
+  updatedAt   DateTime     @updatedAt @map("updated_at")
+
+  workspace Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  messages  TicketMessage[]
+
+  @@unique([number])
+  @@index([workspaceId])
+  @@map("tickets")
+}
+
+model TicketMessage {
+  id         String   @id @default(cuid())
+  ticketId   String   @map("ticket_id")
+  authorId   String   @map("author_id")
+  isStaff    Boolean  @default(false) @map("is_staff")
+  body       String
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  ticket Ticket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@map("ticket_messages")
+}
+
+// ───────────────────────────── Common areas (plan-gated) ─────────────────────────────
+
+model CommonArea {
+  id          String   @id @default(cuid())
+  buildingId  String   @map("building_id")
+  name        String
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  building     Building      @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  reservations Reservation[]
+
+  @@unique([buildingId, name])
+  @@map("common_areas")
+}
+
+enum ReservationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+model Reservation {
+  id            String            @id @default(cuid())
+  buildingId    String            @map("building_id")
+  commonAreaId  String            @map("common_area_id")
+  unitId        String?           @map("unit_id")
+  requestedById String            @map("requested_by_id")
+  startsAt      DateTime          @map("starts_at")
+  endsAt        DateTime          @map("ends_at")
+  note          String?
+  status        ReservationStatus @default(PENDING)
+  reviewedById  String?           @map("reviewed_by_id")
+  createdAt     DateTime          @default(now()) @map("created_at")
+  updatedAt     DateTime          @updatedAt @map("updated_at")
+
+  building   Building   @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  commonArea CommonArea @relation(fields: [commonAreaId], references: [id], onDelete: Cascade)
+  unit       Unit?      @relation(fields: [unitId], references: [id], onDelete: SetNull)
+
+  @@index([buildingId, startsAt])
+  @@map("reservations")
+}
+
+// ───────────────────────────── Audit & security ─────────────────────────────
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  buildingId String?  @map("building_id")
+  actorId    String?  @map("actor_id")
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  building Building? @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([buildingId, entityType, entityId])
+  @@index([buildingId, createdAt])
+  @@map("audit_logs")
+}
+
+/// Per-building counters (receipt numbers, …) incremented inside transactions.
+model Counter {
+  buildingId String @map("building_id")
+  key        String
+  value      Int    @default(0)
+
+  @@id([buildingId, key])
+  @@map("counters")
+}

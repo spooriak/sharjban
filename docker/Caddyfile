@@ -1,0 +1,17 @@
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode gzip
+	request_body {
+		max_size 12MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	@sw path /sw.js
+	header @sw Cache-Control "no-cache, no-store, must-revalidate"
+	reverse_proxy app:3000
+}

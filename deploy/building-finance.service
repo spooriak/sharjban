@@ -1,0 +1,24 @@
+# /etc/systemd/system/building-finance.service — see docs/deployment/DEPLOYMENT.md
+[Unit]
+Description=Building Finance (Next.js)
+After=network.target postgresql.service
+
+[Service]
+Type=simple
+User=bfapp
+Group=bfapp
+WorkingDirectory=/srv/building-finance
+EnvironmentFile=/srv/building-finance/.env
+ExecStart=/usr/bin/node .next/standalone/server.js
+Environment=HOSTNAME=127.0.0.1
+Environment=PORT=3000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/building-finance
+
+[Install]
+WantedBy=multi-user.target
