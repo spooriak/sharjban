@@ -1,0 +1,16 @@
+/*
+Theme Name: شارژبان
+Theme URI: https://sharjban.ir
+Author: Sharjban
+Description: قالب اختصاصی شارژبان — نرم‌افزار مدیریت ساختمان و شارژ آپارتمان. صفحات معرفی محصول (امکانات، محاسبه آنلاین شارژ، اشتراک، بیمه و…) آماده هستند و وبلاگ به‌طور کامل با وردپرس مدیریت می‌شود. پس از فعال‌سازی، همه صفحات، منوها و تنظیمات به‌صورت خودکار ساخته می‌شوند.
+Version: 1.0.0
+Requires at least: 6.0
+Tested up to: 6.6
+Requires PHP: 7.4
+License: GNU General Public License v2 or later
+License URI: https://www.gnu.org/licenses/gpl-2.0.html
+Text Domain: sharjban
+Tags: rtl-language-support, blog, custom-colors, featured-images, threaded-comments, translation-ready
+*/
+
+/* استایل‌های اصلی قالب در assets/styles.css (ساخته‌شده با Tailwind CSS) قرار دارند. */

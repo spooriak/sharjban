@@ -1,0 +1,16 @@
+# خروجی‌ها
+dist/
+*.zip
+
+# وابستگی‌ها
+node_modules/
+
+# فایل‌های سیستم
+.DS_Store
+__MACOSX/
+
+# اطلاعات محرمانه — هرگز در مخزن قرار نگیرد
+sharjban-setup-values.txt
+.env
+.env.*
+*secret*
